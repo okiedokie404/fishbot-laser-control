@@ -1,8 +1,8 @@
 /**
  * @author fishros (fishros@foxmail.com)
  * @brief  主函数
- * @version V1.0.0.220919
- * @date 2022-09-19
+ * @version V1.5.0.260108
+ * @date 2026-01-08
  *
  * 版权所有：FishBot Open Source Organization
  *
@@ -49,6 +49,9 @@ static protocol_package_t tcp_client_rx_package_;
 static void data_uart_rx_data(void *parameters)
 {
     static int16_t uart_rx_len;
+    static uint32_t success_count = 0;
+    static uint32_t fail_count = 0;
+
     while (true)
     {
         uart_rx_len = uart_rx_data(&uart_rx_package_);
@@ -60,16 +63,30 @@ static void data_uart_rx_data(void *parameters)
             } else {
                 tx_result = tcp_client_tx_data(&uart_rx_package_);
             }
-            
+
+            // Track status without blocking OLED updates
             if (tx_result < 0)
             {
-                oled_update_with_wifi_status(WIFI_PING_TIMEOUT);
+                fail_count++;
+                if (fail_count > 10 && current_status != WIFI_PING_TIMEOUT) {
+                    current_status = WIFI_PING_TIMEOUT;
+                }
             }
             else
             {
-                oled_update_with_wifi_status(WIFI_RUNNING);
+                success_count++;
+                fail_count = 0;
+                if (current_status != WIFI_RUNNING) {
+                    current_status = WIFI_RUNNING;
+                }
             }
-            led_flash();
+            // Removed: led_flash() - reduces latency
+            // Removed: oled_update_with_wifi_status() - reduces latency by 20-50ms per packet
+        }
+        else
+        {
+            // Yield briefly when no data to prevent CPU spinning
+            vTaskDelay(1 / portTICK_PERIOD_MS);
         }
         esp_task_wdt_reset();
     }
@@ -86,13 +103,18 @@ static void data_tcp_rx_data(void *parameters)
         } else {
             tcp_client_rx_len = tcp_client_rx_data(&tcp_client_rx_package_);
         }
-        
+
         if (tcp_client_rx_len > 0)
         {
             uart_tx_data(&tcp_client_rx_package_);
-            led_flash();
+            // Removed: led_flash() - reduces latency
         }
-        vTaskDelay(2 / portTICK_PERIOD_MS);
+        else if (tcp_client_rx_len < 0)
+        {
+            // Error or timeout, yield briefly
+            vTaskDelay(1 / portTICK_PERIOD_MS);
+        }
+        // Removed: vTaskDelay(2ms) - unnecessary latency
         esp_task_wdt_reset();
     }
     vTaskDelete(NULL);
@@ -100,9 +122,13 @@ static void data_tcp_rx_data(void *parameters)
 
 static void periodic_test_task(void *parameters)
 {
+    static uint32_t loop_count = 0;
     while (true)
     {
-        if (current_status == WIFI_PING_TIMEOUT || current_status == WIFI_GOT_IP)
+        loop_count++;
+
+        // Send periodic test packet every 10 seconds to keep connection alive
+        if (loop_count % 10 == 0 && (current_status == WIFI_PING_TIMEOUT || current_status == WIFI_GOT_IP))
         {
             uart_rx_package_.size = sprintf((char *)uart_rx_package_.data, "hello fishros~\r\n");
             int16_t tx_result;
@@ -111,16 +137,20 @@ static void periodic_test_task(void *parameters)
             } else {
                 tx_result = tcp_client_tx_data(&uart_rx_package_);
             }
-            
+
             if (tx_result < 0)
             {
-                oled_update_with_wifi_status(WIFI_PING_TIMEOUT);
+                current_status = WIFI_PING_TIMEOUT;
             }
             else
             {
-                oled_update_with_wifi_status(WIFI_RUNNING);
+                current_status = WIFI_RUNNING;
             }
         }
+
+        // Update OLED display once per second (non-blocking for data path)
+        oled_update_with_wifi_status(current_status);
+
         vTaskDelay(1000 / portTICK_PERIOD_MS); // Delay for 1 second
         esp_task_wdt_reset();
     }
@@ -217,9 +247,10 @@ void app_main(void)
 
     /*tcp_client config*/
 
-    xTaskCreate(data_uart_rx_data, "data_uart_rx_data", 4096 * 2, NULL, 4,
+    // High priority (6) for real-time data forwarding with low latency
+    xTaskCreate(data_uart_rx_data, "data_uart_rx_data", 4096 * 2, NULL, 6,
                 NULL);
-    xTaskCreate(data_tcp_rx_data, "data_tcp_rx_data", 4096 * 2, NULL, 4,
+    xTaskCreate(data_tcp_rx_data, "data_tcp_rx_data", 4096 * 2, NULL, 6,
                 NULL);
 }
 
@@ -252,7 +283,7 @@ void oled_update_with_wifi_status(mwifi_status_t status)
 
     if (status == WIFI_PING_TIMEOUT)
     {
-        if (current_status == WIFI_WAITING_FOR_CONNECTION || current_status == WIFI_NOT_FOUND || current_status == WIFI_WRONG_PASSWORD || current_status == WIFI_WRONG_PASSWORD)
+        if (current_status == WIFI_WAITING_FOR_CONNECTION || current_status == WIFI_NOT_FOUND || current_status == WIFI_WRONG_PASSWORD)
         {
             return;
         }

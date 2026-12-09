@@ -1,8 +1,8 @@
 /**
  * @author fishros (fishros@foxmail.com)
  * @brief  待补充
- * @version V1.0.0.220919
- * @date 2022-09-19
+ * @version V1.5.0.260108
+ * @date 2026-01-08
  *
  * 版权所有：FishBot Open Source Organization
  *
@@ -14,7 +14,7 @@
 #define TX_BUF_SIZE 512 // 缓存帧的大小
 #define RX_BUF_SIZE 512 // 缓存帧的大小
 
-static bool is_tcp_client_init_ = false;
+static volatile bool is_tcp_client_init_ = false;
 
 static char ip_[16] = {"192.168.0.108"};
 static uint32_t port_ = 3334;
@@ -51,14 +51,34 @@ static void connect_to_tcp_server()
         ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
         return;
     }
+
+    // Set TCP_NODELAY to disable Nagle's algorithm for low latency
     int flag = 1;
     setsockopt(tcp_sock, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
+
+    // Set receive timeout to prevent indefinite blocking
+    struct timeval timeout;
+    timeout.tv_sec = 1;
+    timeout.tv_usec = 0;
+    setsockopt(tcp_sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    // Enable TCP keepalive to detect broken connections
+    int keepalive = 1;
+    int keepidle = KEEPALIVE_IDLE;
+    int keepinterval = KEEPALIVE_INTERVAL;
+    int keepcount = KEEPALIVE_COUNT;
+    setsockopt(tcp_sock, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(int));
+    setsockopt(tcp_sock, IPPROTO_TCP, TCP_KEEPIDLE, &keepidle, sizeof(int));
+    setsockopt(tcp_sock, IPPROTO_TCP, TCP_KEEPINTVL, &keepinterval, sizeof(int));
+    setsockopt(tcp_sock, IPPROTO_TCP, TCP_KEEPCNT, &keepcount, sizeof(int));
+
     ESP_LOGI(TAG, "Socket created, connecting to %s:%d", ip_, port_);
     int err = connect(tcp_sock, (struct sockaddr *)&tcp_destAddr, sizeof(tcp_destAddr));
     if (err != 0)
     {
         ESP_LOGE(TAG, "Socket unable to connect: errno %d", errno);
         close(tcp_sock);
+        tcp_sock = -1;
         return;
     }
     is_tcp_client_init_ = true;
@@ -80,6 +100,9 @@ int16_t tcp_client_tx_data(protocol_package_t *protocol_package_)
 #endif
     if (tx_bytes_len < 0)
     {
+        ESP_LOGE(TAG, "Send failed: errno %d", errno);
+        close(tcp_sock);
+        tcp_sock = -1;
         is_tcp_client_init_ = false;
     }
     // printf("send len1=%d \n", tx_bytes_len);
@@ -99,6 +122,22 @@ int16_t tcp_client_rx_data(protocol_package_t *protocol_package_)
     if (rx_bytes_len > 0)
     {
         protocol_package_->size = rx_bytes_len;
+    }
+    else if (rx_bytes_len < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+    {
+        // Real error (not just timeout), close connection
+        ESP_LOGE(TAG, "Recv failed: errno %d", errno);
+        close(tcp_sock);
+        tcp_sock = -1;
+        is_tcp_client_init_ = false;
+    }
+    else if (rx_bytes_len == 0)
+    {
+        // Connection closed by peer
+        ESP_LOGI(TAG, "Connection closed by peer");
+        close(tcp_sock);
+        tcp_sock = -1;
+        is_tcp_client_init_ = false;
     }
     return rx_bytes_len;
 }

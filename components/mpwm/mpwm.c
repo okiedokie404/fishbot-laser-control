@@ -39,7 +39,6 @@ bool mpwm_init(void)
 
 void pwm_set_percent(uint8_t chanel,uint16_t percent)
 {
-  pwm_stop(0x0);
   pwm_set_duty(chanel, percent);
   pwm_start();
 }

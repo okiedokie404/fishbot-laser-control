@@ -1,8 +1,8 @@
 /**
  * @author fishros (fishros@foxmail.com)
  * @brief  待补充
- * @version V1.0.0.220919
- * @date 2022-09-19
+ * @version V1.5.0.260108
+ * @date 2026-01-08
  *
  * 版权所有：FishBot Open Source Organization
  *
@@ -197,7 +197,7 @@ void oled_init()
     vTaskDelay(200 / portTICK_RATE_MS);
 
     oled_clear();
-    oled_ascii(0, 0, "    v1.4.0.alpha ");
+    oled_ascii(0, 0, "      v1.5.0     ");
 }
 
 void oled_ascii(uint8_t x, uint8_t y, char *str)

@@ -1,8 +1,8 @@
 /**
  * @author fishros (fishros@foxmail.com)
  * @brief  待补充
- * @version V1.0.0.220919
- * @date 2022-09-19
+ * @version V1.5.0.260108
+ * @date 2026-01-08
  *
  * 版权所有：FishBot Open Source Organization
  *
@@ -37,10 +37,10 @@ int16_t uart_rx_data(protocol_package_t *protocol_package_)
     // static int length = 0;
     static int rx_bytes_len;
     static size_t length;
+    // Reduced timeout from 6ms to 2ms for lower latency
     rx_bytes_len = uart_read_bytes(UART_PROTOC_NUM, protocol_package_->data,
-                                   RX_BUF_SIZE, 6 / portTICK_PERIOD_MS);
+                                   RX_BUF_SIZE, 2 / portTICK_PERIOD_MS);
     protocol_package_->size = rx_bytes_len;
-    vTaskDelay(2 / portTICK_PERIOD_MS);
 
 #ifdef DEBUG_FISHBOT
     // print_frame_to_hex((uint8_t *)"rxraw",
